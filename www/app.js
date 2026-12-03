@@ -30,7 +30,17 @@
     function setSession(s) { SESSION = s; lsSet(K.auth, s); }
     function clearSession() { SESSION = null; lsSet(K.auth, null); }
     function ownerId() { return 'dev:u' + (SESSION && SESSION.id ? SESSION.id : '0'); }
-    function grade() { return (SESSION && SESSION.grade) || lsGet(K.grade, '高一'); }
+    // 年级切换以本地选择为准；账号年级仅作默认值，且必须是课程里真实存在的年级
+    function defaultGrade() {
+        var list = (DATA && DATA.grades) || [];
+        var sg = SESSION && SESSION.grade;
+        return (sg && list.indexOf(sg) >= 0) ? sg : (list[0] || '高一');
+    }
+    function grade() {
+        var local = lsGet(K.grade, '');
+        var list = (DATA && DATA.grades) || [];
+        return (local && list.indexOf(local) >= 0) ? local : defaultGrade();
+    }
     function setGrade(g) { lsSet(K.grade, g); }
     function remark() { return (SESSION && SESSION.name) || lsGet(K.name, ''); }
     function setRemark(n) { lsSet(K.name, n); }
@@ -190,7 +200,7 @@
                 '<input class="auth-input" id="authName" maxlength="20" placeholder="真实姓名（2–20 个汉字）" value="' + esc(authMode === 'login' ? name : '') + '">' +
                 '<input class="auth-input" id="authPwd" type="password" maxlength="64" placeholder="密码（6–64 位）">' +
                 (authMode === 'register' ? '<select class="auth-input" id="authGrade">' +
-                    ['高一', '高二', '高三'].map(function (g) {
+                    (DATA && DATA.grades ? DATA.grades : ['高一', '高二', '高三一轮', '高三二轮']).map(function (g) {
                         return '<option' + (g === gradeVal ? ' selected' : '') + '>' + g + '</option>';
                     }).join('') + '</select>' : '') +
                 '<button class="btn primary big" id="authSubmit">' + (authMode === 'register' ? '提交申请' : '登录') + '</button>' +
