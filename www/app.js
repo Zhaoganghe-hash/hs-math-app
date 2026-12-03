@@ -13,7 +13,7 @@
     var DATA = window.HS_DATA;
 
     /* ---------------- 本地存储 ---------------- */
-    var K = { grade: 'hs_grade', name: 'hs_name', device: 'hs_device_id', quiz: 'hs_class_quiz' };
+    var K = { grade: 'hs_grade', name: 'hs_name', device: 'hs_device_id', quiz: 'hs_class_quiz', auth: 'hs_auth' };
     function lsGet(k, dft) {
         try { var v = localStorage.getItem(k); return v === null ? dft : JSON.parse(v); } catch (e) { return dft; }
     }
@@ -24,10 +24,15 @@
         if (!id) { id = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); lsSet(K.device, id); }
         return id;
     }
-    function ownerId() { return 'dev:' + deviceId(); }
-    function grade() { return lsGet(K.grade, '高一'); }
+    // 登录会话：姓名与账号由服务端审批后下发，本地只保存令牌副本
+    var SESSION = lsGet(K.auth, null);
+    function authToken() { return SESSION && SESSION.token ? SESSION.token : ''; }
+    function setSession(s) { SESSION = s; lsSet(K.auth, s); }
+    function clearSession() { SESSION = null; lsSet(K.auth, null); }
+    function ownerId() { return 'dev:u' + (SESSION && SESSION.id ? SESSION.id : '0'); }
+    function grade() { return (SESSION && SESSION.grade) || lsGet(K.grade, '高一'); }
     function setGrade(g) { lsSet(K.grade, g); }
-    function remark() { return lsGet(K.name, ''); }
+    function remark() { return (SESSION && SESSION.name) || lsGet(K.name, ''); }
     function setRemark(n) { lsSet(K.name, n); }
     function quizResults() { return lsGet(K.quiz, {}); }
     function setQuizResult(id, res) { var all = quizResults(); all[id] = res; lsSet(K.quiz, all); }
@@ -36,10 +41,22 @@
     function post(path, body) {
         return fetch(API_BASE + path + '?sharecode=' + SHARE, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', 'X-HS-Token': authToken() },
             body: JSON.stringify(body)
+        }).then(function (r) {
+            return r.json().catch(function () { return {}; }).then(function (json) {
+                if (r.status === 401 && json.needLogin) { clearSession(); AUTH_READY = false; renderAuth('none', '登录已过期，请重新登录'); }
+                return json;
+            });
+        }).catch(function () { return { ok: false, offline: true }; });
+    }
+    function authPost(path, body) {
+        return fetch(API_BASE + path + '?sharecode=' + SHARE, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-HS-Token': authToken() },
+            body: JSON.stringify(body || {})
         }).then(function (r) { return r.json().catch(function () { return {}; }); })
-          .catch(function () { return { ok: false, offline: true }; });
+          .catch(function () { return { ok: false, error: '网络异常，请稍后重试' }; });
     }
 
     /* ---- 远程课程表：服务器更新课程/视频后，App 重开即生效，无需重装 ---- */
@@ -53,7 +70,7 @@
     }
 
     function fetchCourses() {
-        return fetch(API_BASE + '/api/app/courses?sharecode=' + SHARE, { method: 'GET' })
+        return fetch(API_BASE + '/api/app/courses?sharecode=' + SHARE, { method: 'GET', headers: { 'X-HS-Token': authToken() } })
             .then(function (r) { return r.ok ? r.json() : null; })
             .catch(function () { return null; });
     }
@@ -128,8 +145,10 @@
 
     function stopTimer() { if (timer) { clearInterval(timer); timer = null; } }
 
+    var AUTH_READY = false;
     function route() {
         stopTimer();
+        if (!AUTH_READY) { renderAuth(SESSION && SESSION.status ? SESSION.status : 'none'); return; }
         var hash = location.hash.replace(/^#/, '') || '/home';
         var parts = hash.split('/').filter(Boolean);
         var view = parts[0] || 'home';
@@ -144,6 +163,76 @@
     window.addEventListener('hashchange', route);
 
     function go(path) { location.hash = path; }
+
+    /* ---------------- 登录与审批 ---------------- */
+    var authMode = 'register';
+    function renderAuth(status, msg) {
+        stopTimer();
+        if (status === 'approved') { AUTH_READY = true; startApp(); return; }
+        AUTH_READY = false;
+        var name = (SESSION && SESSION.name) || '';
+        var gradeVal = (SESSION && SESSION.grade) || grade();
+        var html = '<div class="screen dark auth-screen"><div class="auth-card">' +
+            '<div class="auth-logo">高中数学研习</div>';
+        if (status === 'pending' || status === 'rejected') {
+            html += '<div class="auth-icon">' + (status === 'pending' ? '⏳' : '⛔') + '</div>' +
+                '<div class="auth-title">' + (status === 'pending' ? '申请已提交' : '申请未通过') + '</div>' +
+                '<div class="auth-desc">' + esc(name || '同学') + '，' +
+                (status === 'pending' ? '老师批准后才能进入学习。批准后点下方「刷新状态」。' : '请联系老师重新处理你的申请。') + '</div>' +
+                (status === 'pending' ? '<button class="btn primary big" id="authRefresh">刷新状态</button>' : '') +
+                '<button class="btn ghost big" id="authLogout">退出登录</button>';
+        } else {
+            html += '<div class="auth-title">真实姓名登录</div>' +
+                '<div class="auth-tabs">' +
+                    '<div class="auth-tab' + (authMode === 'register' ? ' active' : '') + '" data-auth-mode="register">注册申请</div>' +
+                    '<div class="auth-tab' + (authMode === 'login' ? ' active' : '') + '" data-auth-mode="login">已有账号登录</div>' +
+                '</div>' +
+                '<input class="auth-input" id="authName" maxlength="20" placeholder="真实姓名（2–20 个汉字）" value="' + esc(authMode === 'login' ? name : '') + '">' +
+                '<input class="auth-input" id="authPwd" type="password" maxlength="64" placeholder="密码（6–64 位）">' +
+                (authMode === 'register' ? '<select class="auth-input" id="authGrade">' +
+                    ['高一', '高二', '高三'].map(function (g) {
+                        return '<option' + (g === gradeVal ? ' selected' : '') + '>' + g + '</option>';
+                    }).join('') + '</select>' : '') +
+                '<button class="btn primary big" id="authSubmit">' + (authMode === 'register' ? '提交申请' : '登录') + '</button>' +
+                '<div class="auth-hint">使用真实姓名注册，姓名不可重复；须经老师批准后方可进入。</div>';
+        }
+        html += '<div class="auth-msg" id="authMsg">' + esc(msg || '') + '</div></div></div>';
+        app.innerHTML = html;
+
+        app.querySelectorAll('[data-auth-mode]').forEach(function (el) {
+            el.addEventListener('click', function () {
+                authMode = el.getAttribute('data-auth-mode');
+                renderAuth('none');
+            });
+        });
+        var logout = document.getElementById('authLogout');
+        if (logout) logout.addEventListener('click', function () { clearSession(); renderAuth('none'); });
+        var refresh = document.getElementById('authRefresh');
+        if (refresh) refresh.addEventListener('click', function () { refreshAuth(); });
+        var submit = document.getElementById('authSubmit');
+        if (submit) submit.addEventListener('click', function () {
+            var nm = (document.getElementById('authName').value || '').trim();
+            var pw = document.getElementById('authPwd').value || '';
+            var msgEl = document.getElementById('authMsg');
+            msgEl.textContent = '提交中…';
+            var path = authMode === 'register' ? '/api/app/auth/register' : '/api/app/auth/login';
+            var body = { nm: nm, password: pw, device_id: deviceId() };
+            if (authMode === 'register') body.grade = (document.getElementById('authGrade') || {}).value || '高一';
+            authPost(path, body).then(function (r) {
+                if (!r || !r.ok) { msgEl.textContent = (r && r.error) || '操作失败，请重试'; return; }
+                setSession({ token: r.token, name: r.name || nm, grade: r.grade || body.grade || '高一', status: r.status || 'pending' });
+                refreshAuth();
+            });
+        });
+    }
+
+    function refreshAuth() {
+        return authPost('/api/app/auth/status', {}).then(function (r) {
+            if (!r || !r.ok) { clearSession(); renderAuth('none', (r && r.error) || '登录已过期，请重新登录'); return; }
+            setSession({ token: authToken(), id: r.id, name: r.name, grade: r.grade, status: r.status });
+            renderAuth(r.status);
+        });
+    }
 
     /* ---------------- 首页 ---------------- */
     function renderHome() {
@@ -197,24 +286,21 @@
         mask.className = 'mask';
         mask.innerHTML =
             '<div class="dialog">' +
-                '<div class="dialog-title">修改备注名</div>' +
-                '<input class="dialog-input" id="nameInput" maxlength="20" placeholder="请输入备注名" value="' + esc(remark()) + '">' +
+                '<div class="dialog-title">我的账号</div>' +
+                '<div class="dialog-line">真实姓名：<b>' + esc(remark()) + '</b></div>' +
+                '<div class="dialog-line">年级：' + esc(grade()) + '</div>' +
+                '<div class="dialog-line">账号状态：老师已批准</div>' +
                 '<div class="dialog-actions">' +
-                    '<div class="dialog-btn cancel" id="cancelName">取消</div>' +
-                    '<div class="dialog-btn confirm" id="saveName">保存</div>' +
+                    '<div class="dialog-btn cancel" id="cancelName">关闭</div>' +
+                    '<div class="dialog-btn confirm" id="logoutName">退出登录</div>' +
                 '</div>' +
             '</div>';
         document.body.appendChild(mask);
-        var input = mask.querySelector('#nameInput');
-        setTimeout(function () { input.focus(); }, 60);
         mask.querySelector('#cancelName').addEventListener('click', function () { mask.remove(); });
-        mask.querySelector('#saveName').addEventListener('click', function () {
-            var v = (input.value || '').trim();
-            if (!v) { toast('备注名不能为空'); return; }
-            setRemark(v);
+        mask.querySelector('#logoutName').addEventListener('click', function () {
             mask.remove();
-            renderHome();
-            toast('已保存');
+            clearSession();
+            renderAuth('none');
         });
         mask.addEventListener('click', function (e) { if (e.target === mask) mask.remove(); });
     }
@@ -550,7 +636,8 @@
 
     function apiGet(path) {
         var url = API_BASE + path + (path.indexOf('?') >= 0 ? '&' : '?') + 'sharecode=' + SHARE;
-        return fetch(url, { method: 'GET' }).then(function (r) {
+        return fetch(url, { method: 'GET', headers: { 'X-HS-Token': authToken() } }).then(function (r) {
+            if (r.status === 401) { clearSession(); AUTH_READY = false; renderAuth('none', '请先登录并经老师批准'); throw new Error('need_login'); }
             if (!r.ok) throw new Error('HTTP ' + r.status);
             return r.json();
         });
@@ -1067,18 +1154,22 @@
     var cachedCourses = lsGet(COURSE_CACHE, null);
     if (cachedCourses) applyCourses(cachedCourses);
 
-    route();
+    // 未登录 / 未批准一律先看审批状态，不进入应用界面
+    if (authToken()) refreshAuth(); else renderAuth('none');
 
-    // 2) 后台静默拉取最新课程表，有变化则刷新界面（作答中不打断）
-    fetchCourses().then(function (json) {
-        if (!json || !json.grades) return;
-        if (cachedCourses && json.version === cachedCourses.version) return;
-        lsSet(COURSE_CACHE, json);
-        if (applyCourses(json)) {
-            var view = (location.hash.replace(/^#\/?/, '').split('/')[0]) || 'home';
-            if (view === 'lesson') return; // 正在上课/答题，下次进入生效
-            route();
-            if (cachedCourses) toast('课程内容已更新');
-        }
-    });
+    function startApp() {
+        route();
+        // 后台静默拉取最新课程表，有变化则刷新界面（作答中不打断）
+        fetchCourses().then(function (json) {
+            if (!json || !json.grades) return;
+            if (cachedCourses && json.version === cachedCourses.version) return;
+            lsSet(COURSE_CACHE, json);
+            if (applyCourses(json)) {
+                var view = (location.hash.replace(/^#\/?/, '').split('/')[0]) || 'home';
+                if (view === 'lesson') return; // 正在上课/答题，下次进入生效
+                route();
+                if (cachedCourses) toast('课程内容已更新');
+            }
+        });
+    }
 })();

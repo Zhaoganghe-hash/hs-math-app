@@ -289,3 +289,20 @@ body { overscroll-behavior-y: none; }
 .paper-doc .q-top { margin-bottom: 8px; }
 .paper-doc .option { background: #f8faff; }
 .paper-doc .fill-input, .paper-doc .essay-input { background: #f8faff; }
+
+/* ---------- 真实姓名登录 / 审批等待 ---------- */
+.auth-screen { display: flex; align-items: center; justify-content: center; padding-bottom: 24px; }
+.auth-card { width: 100%; max-width: 360px; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.12); border-radius: 16px; padding: 26px 20px; text-align: center; }
+.auth-logo { font-size: 18px; font-weight: 700; letter-spacing: 2px; margin-bottom: 22px; }
+.auth-icon { font-size: 34px; margin-bottom: 8px; }
+.auth-title { font-size: 17px; font-weight: 700; margin-bottom: 12px; }
+.auth-desc { font-size: 13px; color: #b8c8e6; line-height: 1.8; margin-bottom: 8px; }
+.auth-tabs { display: flex; gap: 8px; margin-bottom: 14px; }
+.auth-tab { flex: 1; padding: 9px 0; border-radius: 8px; font-size: 13px; background: rgba(255,255,255,.08); color: #b8c8e6; }
+.auth-tab.active { background: var(--primary); color: #fff; }
+.auth-input { width: 100%; box-sizing: border-box; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.16); border-radius: 8px; padding: 12px; color: #fff; font-size: 15px; margin-bottom: 10px; }
+.auth-input::placeholder { color: #8fa3c8; }
+.auth-hint { font-size: 12px; color: #8fa3c8; line-height: 1.7; margin-top: 12px; }
+.auth-msg { font-size: 13px; color: #ffb4a8; min-height: 18px; margin-top: 8px; }
+.dialog-line { font-size: 14px; color: #b8c8e6; text-align: left; line-height: 2; }
+.dialog-line b { color: #fff; }
